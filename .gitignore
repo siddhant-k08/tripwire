@@ -1,0 +1,4 @@
+.env
+.tripwire-cursor.json
+node_modules/
+*.log

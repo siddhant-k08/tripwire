@@ -1,0 +1,16 @@
+{
+  "name": "tripwire",
+  "version": "1.0.0",
+  "description": "Detect a compromised AI agent by planting a 1Claw honeytoken canary secret and monitoring audit/risk events.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "good-agent": "node good-agent.mjs",
+    "bad-agent": "node bad-agent.mjs",
+    "watch": "node watch.mjs",
+    "watch:poll": "node watch.mjs --every 120"
+  }
+}
