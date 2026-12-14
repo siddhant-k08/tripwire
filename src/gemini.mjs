@@ -60,7 +60,7 @@ export async function generateGeminiJson({
 }
 
 /**
- * Check if a stored API key is a demo placeholder rather than a real credential.
+ * Check whether a stored credential is an offline demo placeholder.
  * @param {string} value
  * @returns {boolean}
  */

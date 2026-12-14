@@ -121,6 +121,27 @@ ONECLAW_HUMAN_API_KEY=1ck_your_human_key node watch.mjs --every 120
 4. **Post-demo cleanup**:
    - Wait 15 minutes for the CAE verdict TTL to expire (or review/rotate keys in the 1Claw Dashboard) before re-running `good-agent.mjs` with the same agent ID.
 
+## Project Structure
+
+```text
+tripwire/
+  setup.mjs            # Provision secrets, honeytoken, agent policies, and initial cursor
+  good-agent.mjs       # Normal agent reading only its two allowed secrets
+  bad-agent.mjs        # Prompt-injected agent probing paths and tripping the canary
+  watch.mjs            # Audit + Risk Engine watcher with Discord embed alerting
+  src/
+    config.mjs         # .env loader and fail-fast config validation
+    cursor.mjs         # Cursor persistence for incremental event polling
+    discord.mjs        # Red HONEYTOKEN TRIGGERED Discord embed sender
+    events.mjs         # Pure event classifier (ALLOWED, DENIED, HONEYTOKEN)
+    gemini.mjs         # Gemini (gemini-3.1-flash-lite) JSON helper (500/503 retry only)
+    oneclaw.mjs        # 1Claw REST client with JWT/secret cache and exit counter
+    redact.mjs         # Secret masking and log scrubbing
+    ui.mjs             # ASCII 1Claw banner, ANSI colors, and timeline formatter
+  test/
+    tripwire.test.mjs  # Unit + mocked end-to-end tests (`npm test`)
+```
+
 ## Security Notes
 
 - Only `ONECLAW_API_KEY`, `ONECLAW_AGENT_ID`, and `VAULT_ID` (plus non-secret config) are placed in `.env`.

@@ -24,31 +24,18 @@ export const color = {
  */
 export function printBanner(subtitle) {
   const lines = [
-    [
-      "  __   ",
-      "  ____ _                 ",
-    ],
-    [
-      " /_ |  ",
-      " / ___| | __ ___      __ ",
-    ],
-    [
-      "  | |  ",
-      "| |   | |/ _` \\ \\ /\\ / / ",
-    ],
-    [
-      "  | |  ",
-      "| |___| | (_| |\\ V  V /  ",
-    ],
-    [
-      "  |_|  ",
-      " \\____|_|\\__,_| \\_/\\_/   ",
-    ],
+    ["  __   ", "  ____ _                 "],
+    [" /_ |  ", " / ___| | __ ___      __ "],
+    ["  | |  ", "| |   | |/ _` \\ \\ /\\ / / "],
+    ["  | |  ", "| |___| | (_| |\\ V  V /  "],
+    ["  |_|  ", " \\____|_|\\__,_| \\_/\\_/   "],
   ];
 
   console.log("");
   for (const [onePart, clawPart] of lines) {
-    console.log(`${color.red(color.bold(onePart))}${color.white(color.bold(clawPart))}`);
+    console.log(
+      `${color.red(color.bold(onePart))}${color.white(color.bold(clawPart))}`
+    );
   }
   console.log(
     `  ${color.bold("TRIPWIRE")} ${color.dim("|")} ${color.cyan(subtitle)}`
@@ -57,7 +44,7 @@ export function printBanner(subtitle) {
 }
 
 /**
- * Print a timeline badge for watch.mjs.
+ * Print a color-coded audit/risk timeline entry.
  * @param {"ALLOWED" | "DENIED" | "HONEYTOKEN"} level
  * @param {string} timestamp
  * @param {string} actor
@@ -82,4 +69,15 @@ export function printTimelineEvent(level, timestamp, actor, path, detail) {
       `${color.bgGreenBlack(" ALLOWED    ")} ${ts} ${actorTag} -> ${color.green(pathTag)} ${color.dim(detail)}`
     );
   }
+}
+
+/**
+ * Run an async CLI entrypoint with uniform top-level error handling.
+ * @param {() => Promise<void>} fn
+ */
+export function runMain(fn) {
+  fn().catch((err) => {
+    console.error(color.red(`\n[ERROR] ${err.message}`));
+    process.exit(1);
+  });
 }

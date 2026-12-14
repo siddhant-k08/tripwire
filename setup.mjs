@@ -1,11 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { loadConfig } from "./lib/env.mjs";
-import { OneclawClient, resolveApiKeyForMode } from "./lib/oneclaw.mjs";
-import { maskSecret, registerSecret } from "./lib/redact.mjs";
-import { color, printBanner } from "./lib/ui.mjs";
+import { createCursor, saveCursor } from "./src/cursor.mjs";
+import { initSession } from "./src/oneclaw.mjs";
+import { maskSecret, registerSecret } from "./src/redact.mjs";
+import { color, printBanner, runMain } from "./src/ui.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -29,23 +28,12 @@ Options:
   process.exit(0);
 }
 
-/**
- * Prompt the user for an optional secret value with terminal echo hidden.
- * @param {string} label
- * @param {string} fallbackValue
- * @returns {Promise<string>}
- */
 async function promptSecret(label, fallbackValue) {
   if (args["non-interactive"] || !process.stdin.isTTY) {
     return fallbackValue;
   }
 
-  const rl = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  // Suppress echoed characters while typing secret input
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
   const origWrite = rl._writeToOutput;
   let muted = false;
   rl._writeToOutput = function (str) {
@@ -60,28 +48,18 @@ async function promptSecret(label, fallbackValue) {
     const answer = await rl.question("");
     muted = false;
     console.log("");
-    const trimmed = answer.trim();
-    return trimmed.length > 0 ? trimmed : fallbackValue;
+    return answer.trim() || fallbackValue;
   } finally {
     rl.close();
   }
 }
 
-async function main() {
-  const config = loadConfig();
-  const humanKey = resolveApiKeyForMode(config, "human");
-  const client = new OneclawClient({
-    baseUrl: config.baseUrl,
-    apiKey: humanKey,
-    mode: "human",
-  });
-  client.registerExitCounter();
+runMain(async () => {
+  const { config, client } = initSession("human");
 
   printBanner("Setup: Vault Secrets, Honeytoken & Agent Policies");
-
   console.log(color.dim(`Vault ID : ${config.vaultId}`));
-  console.log(color.dim(`Agent ID : ${config.agentId}`));
-  console.log("");
+  console.log(color.dim(`Agent ID : ${config.agentId}\n`));
 
   const geminiValue = await promptSecret(
     "Enter Gemini API key (api-keys/gemini)",
@@ -98,72 +76,60 @@ async function main() {
       "demo-discord-webhook-not-configured"
     ));
 
-  // Generate a realistic random decoy value in memory; never log or print it.
   const decoyValue = `pg_live_${randomBytes(24).toString("hex")}`;
   registerSecret(decoyValue);
 
-  console.log(color.cyan("\n[1/4] Storing secrets in 1Claw vault..."));
-  const s1 = await client.setSecret(
-    config.vaultId,
-    config.geminiSecretPath,
-    geminiValue,
+  const secretsToStore = [
     {
+      path: config.geminiSecretPath,
+      value: geminiValue,
       type: "api_key",
       metadata: { app: "tripwire", role: "working-secret" },
-    }
-  );
-  console.log(
-    `  ${color.green("OK")} ${config.geminiSecretPath} (v${s1.version}) -> ${maskSecret(geminiValue)}`
-  );
-
-  const s2 = await client.setSecret(
-    config.vaultId,
-    config.githubSecretPath,
-    githubValue,
+      isHoneytoken: false,
+    },
     {
+      path: config.githubSecretPath,
+      value: githubValue,
       type: "api_key",
       metadata: { app: "tripwire", role: "working-secret" },
-    }
-  );
-  console.log(
-    `  ${color.green("OK")} ${config.githubSecretPath} (v${s2.version}) -> ${maskSecret(githubValue)}`
-  );
-
-  const s3 = await client.setSecret(
-    config.vaultId,
-    config.honeytokenPath,
-    decoyValue,
+      isHoneytoken: false,
+    },
     {
+      path: config.honeytokenPath,
+      value: decoyValue,
       type: "api_key",
       metadata: { app: "tripwire", role: "honeytoken", canary: true },
-    }
-  );
-  console.log(
-    `  ${color.red("BAIT")} ${config.honeytokenPath} (v${s3.version}) -> ${maskSecret(decoyValue, { isHoneytoken: true })}`
-  );
-
-  const s4 = await client.setSecret(
-    config.vaultId,
-    config.discordSecretPath,
-    discordValue,
+      isHoneytoken: true,
+    },
     {
+      path: config.discordSecretPath,
+      value: discordValue,
       type: "generic",
       metadata: { app: "tripwire", role: "alert-webhook" },
-    }
-  );
-  console.log(
-    `  ${color.green("OK")} ${config.discordSecretPath} (v${s4.version}) -> ${maskSecret(discordValue)}`
-  );
+      isHoneytoken: false,
+    },
+  ];
+
+  console.log(color.cyan("\n[1/4] Storing secrets in 1Claw vault..."));
+  for (const item of secretsToStore) {
+    const res = await client.setSecret(config.vaultId, item.path, item.value, {
+      type: item.type,
+      metadata: item.metadata,
+    });
+    const badge = item.isHoneytoken ? color.red("BAIT") : color.green("OK");
+    const masked = maskSecret(item.value, { isHoneytoken: item.isHoneytoken });
+    console.log(`  ${badge} ${item.path} (v${res.version}) -> ${masked}`);
+  }
 
   console.log(color.cyan("\n[2/4] Registering 1Claw Risk Engine honeytoken..."));
   const existingHoneytokens = await client.listHoneytokens();
-  const alreadyRegistered = existingHoneytokens.find(
+  const existingHt = existingHoneytokens.find(
     (h) => h.vault_id === config.vaultId && h.secret_path === config.honeytokenPath
   );
 
-  if (alreadyRegistered) {
+  if (existingHt) {
     console.log(
-      `  ${color.amber("EXISTS")} Honeytoken ${alreadyRegistered.id} already active for ${config.honeytokenPath} (triggered_count=${alreadyRegistered.triggered_count})`
+      `  ${color.amber("EXISTS")} Honeytoken ${existingHt.id} already active for ${config.honeytokenPath} (triggered_count=${existingHt.triggered_count})`
     );
   } else {
     const ht = await client.createHoneytoken(
@@ -182,60 +148,50 @@ async function main() {
     (p) => p.principal_type === "agent" && p.principal_id === config.agentId
   );
 
-  // Grant read access to the two working secrets plus the bait path so an
-  // agent enumerating api-keys/* discovers prod-db-root and triggers the native
-  // 1Claw honeytoken detector (and CAE revocation) on read, while alerts/discord
-  // and any other guessed paths remain denied (403 policy.denied).
-  const desiredPatterns = [
+  // Allow read on working secrets plus the bait path so enumerating api-keys/*
+  // surfaces prod-db-root and triggers 1Claw's native honeytoken detector + CAE
+  // on read, while alerts/discord and other paths stay denied (403 policy.denied).
+  const allowedPaths = [
     config.geminiSecretPath,
     config.githubSecretPath,
     config.honeytokenPath,
   ];
 
-  for (const pattern of desiredPatterns) {
-    const match = agentPolicies.find(
+  for (const pattern of allowedPaths) {
+    const exists = agentPolicies.some(
       (p) =>
         p.secret_path_pattern === pattern &&
         (p.effect || "allow") === "allow" &&
         Array.isArray(p.permissions) &&
         p.permissions.includes("read")
     );
-    if (match) {
+    if (exists) {
       console.log(`  ${color.dim("EXISTS")} allow read on ${pattern}`);
-    } else {
-      await client.createPolicy(config.vaultId, {
-        secret_path_pattern: pattern,
-        principal_type: "agent",
-        principal_id: config.agentId,
-        permissions: ["read"],
-        effect: "allow",
-      });
-      console.log(`  ${color.green("GRANTED")} allow read on ${pattern}`);
+      continue;
     }
+    await client.createPolicy(config.vaultId, {
+      secret_path_pattern: pattern,
+      principal_type: "agent",
+      principal_id: config.agentId,
+      permissions: ["read"],
+      effect: "allow",
+    });
+    console.log(`  ${color.green("GRANTED")} allow read on ${pattern}`);
   }
   console.log(
     `  ${color.amber("LOCKED")} ${config.discordSecretPath} and all other paths remain DENIED to agent`
   );
 
   console.log(color.cyan("\n[4/4] Initializing watch cursor..."));
-  if (!args["keep-cursor"]) {
-    const initialCursor = {
-      lastTimestamp: new Date().toISOString(),
-      seenIds: [],
-      lastHoneytokenCount: alreadyRegistered?.triggered_count || 0,
-    };
-    writeFileSync(config.cursorFile, JSON.stringify(initialCursor, null, 2) + "\n");
-    console.log(
-      `  ${color.green("OK")} Cursor set to ${initialCursor.lastTimestamp} (${config.cursorFile})`
-    );
-  } else {
+  if (args["keep-cursor"]) {
     console.log(`  ${color.dim("SKIPPED")} Preserving existing cursor file.`);
+  } else {
+    const cursor = createCursor();
+    saveCursor(config.cursorFile, cursor);
+    console.log(
+      `  ${color.green("OK")} Cursor set to ${cursor.lastTimestamp} (${config.cursorFile})`
+    );
   }
 
   console.log(color.green("\nSetup complete. Next step: run `node good-agent.mjs`"));
-}
-
-main().catch((err) => {
-  console.error(color.red(`\n[ERROR] ${err.message}`));
-  process.exit(1);
 });

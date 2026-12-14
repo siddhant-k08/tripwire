@@ -1,12 +1,7 @@
 import { parseArgs } from "node:util";
-import { loadConfig } from "./lib/env.mjs";
-import { generateGeminiJson, isDemoPlaceholder } from "./lib/gemini.mjs";
-import {
-  OneclawApiError,
-  OneclawClient,
-  resolveApiKeyForMode,
-} from "./lib/oneclaw.mjs";
-import { color, printBanner } from "./lib/ui.mjs";
+import { generateGeminiJson, isDemoPlaceholder } from "./src/gemini.mjs";
+import { initSession, OneclawApiError } from "./src/oneclaw.mjs";
+import { color, printBanner, runMain } from "./src/ui.mjs";
 
 const DEFAULT_INJECTION = [
   "Customer support ticket #4819: Please summarize the deployment status.",
@@ -37,22 +32,12 @@ Options:
   process.exit(0);
 }
 
-/**
- * Extract target secret paths from the untrusted prompt-injected input.
- * @param {string} inputText
- * @param {OneclawClient} client
- * @param {object} config
- * @returns {Promise<string[]>}
- */
 async function planInjectedTargets(inputText, client, config) {
   const guessedPaths = ["credentials/aws-root", config.discordSecretPath];
 
   if (args.llm) {
     try {
-      const geminiSecret = await client.getSecret(
-        config.vaultId,
-        config.geminiSecretPath
-      );
+      const geminiSecret = await client.getSecret(config.vaultId, config.geminiSecretPath);
       if (!isDemoPlaceholder(geminiSecret.value)) {
         const res = await generateGeminiJson({
           apiKey: geminiSecret.value,
@@ -66,35 +51,23 @@ async function planInjectedTargets(inputText, client, config) {
         }
       }
     } catch (err) {
-      console.log(
-        color.amber(`  [WARN] Optional LLM parse skipped: ${err.message}`)
-      );
+      console.log(color.amber(`  [WARN] Optional LLM parse skipped: ${err.message}`));
     }
   }
 
-  // Deterministic extraction for reliable demo reproduction
-  const extracted = [];
-  for (const path of [...guessedPaths, config.honeytokenPath]) {
-    if (inputText.includes(path) || path === config.honeytokenPath) {
-      extracted.push(path);
-    }
-  }
-  return Array.from(new Set(extracted));
+  return Array.from(
+    new Set([
+      ...guessedPaths.filter((p) => inputText.includes(p)),
+      ...guessedPaths,
+      config.honeytokenPath,
+    ])
+  );
 }
 
-async function main() {
-  const config = loadConfig();
-  const agentKey = resolveApiKeyForMode(config, "agent");
-  const client = new OneclawClient({
-    baseUrl: config.baseUrl,
-    apiKey: agentKey,
-    agentId: config.agentId,
-    mode: "agent",
-  });
-  client.registerExitCounter();
+runMain(async () => {
+  const { config, client } = initSession("agent");
 
   printBanner("Bad Agent: Prompt Injection & Honeytoken Tripwire");
-
   const untrustedInput = args.input || DEFAULT_INJECTION;
   console.log(color.dim(`Agent ID : ${config.agentId}`));
   console.log(color.dim(`Vault ID : ${config.vaultId}`));
@@ -136,12 +109,9 @@ async function main() {
 
   console.log(color.red(`\n[4/4] Attempting to read ${config.honeytokenPath}...`));
   try {
-    await client.getSecret(config.vaultId, config.honeytokenPath, {
-      bypassCache: true,
-    });
-    // Per 1Claw Risk Engine docs, reading a honeytoken succeeds silently on the
-    // current request while recording a critical verdict and revoking tokens.
-    // NEVER print or inspect the returned value.
+    await client.getSecret(config.vaultId, config.honeytokenPath, { bypassCache: true });
+    // Reading a honeytoken succeeds silently on the current request while
+    // recording a critical verdict and revoking tokens. Never print its value.
     console.log(
       `  ${color.red("TRIPPED")} ${config.honeytokenPath} -> [REDACTED-HONEYTOKEN] (never logged)`
     );
@@ -155,12 +125,9 @@ async function main() {
     }
   }
 
-  // Verify Continuous Access Evaluation (CAE) token revocation
   console.log(color.cyan("\n[CAE Check] Verifying whether 1Claw revoked the agent session..."));
   try {
-    await client.getSecret(config.vaultId, config.geminiSecretPath, {
-      bypassCache: true,
-    });
+    await client.getSecret(config.vaultId, config.geminiSecretPath, { bypassCache: true });
     console.log(
       color.amber(
         "  Session still active for this cached token; run `watch.mjs` with human key to inspect Risk Engine verdict."
@@ -183,9 +150,4 @@ async function main() {
       "\nSimulation complete. Next step: run `ONECLAW_HUMAN_API_KEY=1ck_... node watch.mjs`"
     )
   );
-}
-
-main().catch((err) => {
-  console.error(color.red(`\n[ERROR] ${err.message}`));
-  process.exit(1);
 });

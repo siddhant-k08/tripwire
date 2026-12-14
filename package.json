@@ -11,6 +11,7 @@
     "good-agent": "node good-agent.mjs",
     "bad-agent": "node bad-agent.mjs",
     "watch": "node watch.mjs",
-    "watch:poll": "node watch.mjs --every 120"
+    "watch:poll": "node watch.mjs --every 120",
+    "test": "node --test"
   }
 }

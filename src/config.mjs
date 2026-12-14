@@ -39,19 +39,14 @@ function loadDotEnv(envPath) {
 }
 
 /**
- * Load and validate required environment variables. Fails fast on missing/invalid values.
+ * Load and validate required environment variables. Fails fast on missing or invalid values.
  * @returns {object}
  */
 export function loadConfig() {
   loadDotEnv(resolve(process.cwd(), ".env"));
 
-  const missing = [];
   const required = ["ONECLAW_API_KEY", "ONECLAW_AGENT_ID", "VAULT_ID"];
-  for (const name of required) {
-    if (!process.env[name] || !process.env[name].trim()) {
-      missing.push(name);
-    }
-  }
+  const missing = required.filter((name) => !process.env[name]?.trim());
 
   if (missing.length > 0) {
     console.error(

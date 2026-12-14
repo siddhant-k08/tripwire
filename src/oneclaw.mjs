@@ -1,3 +1,4 @@
+import { loadConfig } from "./config.mjs";
 import { registerSecret, sanitizeText } from "./redact.mjs";
 import { color } from "./ui.mjs";
 
@@ -59,6 +60,23 @@ export function resolveApiKeyForMode(config, mode) {
     )
   );
   process.exit(1);
+}
+
+/**
+ * Load config, validate credentials for the given mode, create a client, and register exit stats.
+ * @param {"human" | "agent"} mode
+ */
+export function initSession(mode) {
+  const config = loadConfig();
+  const apiKey = resolveApiKeyForMode(config, mode);
+  const client = new OneclawClient({
+    baseUrl: config.baseUrl,
+    apiKey,
+    agentId: mode === "agent" ? config.agentId : undefined,
+    mode,
+  });
+  client.registerExitCounter();
+  return { config, client };
 }
 
 export class OneclawApiError extends Error {
@@ -143,9 +161,7 @@ export class OneclawClient {
   async _rawRequest(method, path, options = {}) {
     const { body, auth = true, tag } = options;
     const url = `${this.baseUrl}${path}`;
-    const headers = {
-      Accept: "application/json",
-    };
+    const headers = { Accept: "application/json" };
 
     if (auth) {
       const token = await this.getJwt();
@@ -193,9 +209,7 @@ export class OneclawClient {
   }
 
   /**
-   * Get a cached JWT or exchange credentials for a fresh one.
-   * Human: POST /v1/auth/api-key-token
-   * Agent: POST /v1/auth/agent-token
+   * Get a cached JWT or exchange credentials for a fresh one (deduplicates concurrent calls).
    * @returns {Promise<string>}
    */
   async getJwt() {
@@ -246,9 +260,7 @@ export class OneclawClient {
     }
   }
 
-  /**
-   * PUT /v1/vaults/{vault_id}/secrets/{path}
-   */
+  /** PUT /v1/vaults/{vault_id}/secrets/{path} */
   async setSecret(vaultId, secretPath, value, opts = {}) {
     registerSecret(value);
     const encoded = encodeSecretPath(secretPath);
@@ -267,10 +279,7 @@ export class OneclawClient {
     return data;
   }
 
-  /**
-   * GET /v1/vaults/{vault_id}/secrets/{path}
-   * Uses in-memory secret cache unless bypassCache is true.
-   */
+  /** GET /v1/vaults/{vault_id}/secrets/{path} */
   async getSecret(vaultId, secretPath, opts = {}) {
     const cacheKey = `${vaultId}:${secretPath}`;
     if (!opts.bypassCache && this.secretCache.has(cacheKey)) {
@@ -292,14 +301,10 @@ export class OneclawClient {
     return data;
   }
 
-  /**
-   * GET /v1/vaults/{vault_id}/secrets?latest=true
-   */
+  /** GET /v1/vaults/{vault_id}/secrets?latest=true */
   async listSecrets(vaultId, prefix = "") {
     const params = new URLSearchParams({ latest: "true" });
-    if (prefix) {
-      params.set("prefix", prefix);
-    }
+    if (prefix) params.set("prefix", prefix);
     const { data } = await this._rawRequest(
       "GET",
       `/v1/vaults/${encodeURIComponent(vaultId)}/secrets?${params.toString()}`,
@@ -308,9 +313,7 @@ export class OneclawClient {
     return data?.secrets || [];
   }
 
-  /**
-   * GET /v1/vaults/{vault_id}/policies
-   */
+  /** GET /v1/vaults/{vault_id}/policies */
   async listPolicies(vaultId) {
     const { data } = await this._rawRequest(
       "GET",
@@ -320,24 +323,17 @@ export class OneclawClient {
     return data?.policies || [];
   }
 
-  /**
-   * POST /v1/vaults/{vault_id}/policies
-   */
+  /** POST /v1/vaults/{vault_id}/policies */
   async createPolicy(vaultId, policy) {
     const { data } = await this._rawRequest(
       "POST",
       `/v1/vaults/${encodeURIComponent(vaultId)}/policies`,
-      {
-        body: policy,
-        tag: "POST /policies",
-      }
+      { body: policy, tag: "POST /policies" }
     );
     return data;
   }
 
-  /**
-   * GET /v1/risk/honeytokens
-   */
+  /** GET /v1/risk/honeytokens */
   async listHoneytokens() {
     const { data } = await this._rawRequest("GET", "/v1/risk/honeytokens", {
       tag: "GET /risk/honeytokens",
@@ -345,24 +341,16 @@ export class OneclawClient {
     return data?.honeytokens || [];
   }
 
-  /**
-   * POST /v1/risk/honeytokens
-   */
+  /** POST /v1/risk/honeytokens */
   async createHoneytoken(vaultId, secretPath, notes) {
     const { data } = await this._rawRequest("POST", "/v1/risk/honeytokens", {
-      body: {
-        vault_id: vaultId,
-        secret_path: secretPath,
-        notes,
-      },
+      body: { vault_id: vaultId, secret_path: secretPath, notes },
       tag: "POST /risk/honeytokens",
     });
     return data?.honeytoken || data;
   }
 
-  /**
-   * GET /v1/risk/events
-   */
+  /** GET /v1/risk/events */
   async listRiskEvents(opts = {}) {
     const params = new URLSearchParams();
     if (opts.severity) params.set("severity", opts.severity);
@@ -378,9 +366,7 @@ export class OneclawClient {
     return data?.events || [];
   }
 
-  /**
-   * GET /v1/audit/events
-   */
+  /** GET /v1/audit/events */
   async queryAuditEvents(opts = {}) {
     const params = new URLSearchParams();
     if (opts.resourceId) params.set("resource_id", opts.resourceId);
